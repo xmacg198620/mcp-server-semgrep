@@ -154,25 +154,49 @@ function driverOf(run: Record<string, unknown>): Record<string, unknown> | undef
   return driver;
 }
 
-function defaultRuleLevel(driver: Record<string, unknown> | undefined, ruleId: string): unknown {
-  if (!driver || !Array.isArray(driver.rules)) {
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+
+function driverRules(driver: Record<string, unknown> | undefined): unknown[] {
+  // Keep positions intact: ruleIndex refers to the raw array index.
+  return driver && Array.isArray(driver.rules) ? driver.rules : [];
+}
+
+/**
+ * SARIF 2.1.0 lets a result reference its rule by `ruleIndex` (or
+ * `rule.index`) into `tool.driver.rules` instead of repeating `ruleId`.
+ */
+function referencedRule(
+  driver: Record<string, unknown> | undefined,
+  result: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  const rules = driverRules(driver);
+  const ruleRef = result.rule && typeof result.rule === 'object' && !Array.isArray(result.rule)
+    ? result.rule as Record<string, unknown>
+    : undefined;
+  const index = result.ruleIndex ?? ruleRef?.index;
+  if (typeof index === 'number' && Number.isInteger(index) && index >= 0) {
+    return asRecord(rules[index]);
+  }
+  const ruleId = typeof result.ruleId === 'string'
+    ? result.ruleId
+    : typeof ruleRef?.id === 'string'
+      ? ruleRef.id
+      : undefined;
+  return ruleId === undefined
+    ? undefined
+    : rules.map(asRecord).find((rule) => rule?.id === ruleId);
+}
+
+function defaultRuleLevel(rule: Record<string, unknown> | undefined): unknown {
+  const config = rule?.defaultConfiguration;
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
     return undefined;
   }
-  for (const rule of driver.rules) {
-    if (!rule || typeof rule !== 'object' || Array.isArray(rule)) {
-      continue;
-    }
-    const record = rule as Record<string, unknown>;
-    if (record.id !== ruleId) {
-      continue;
-    }
-    const config = record.defaultConfiguration;
-    if (!config || typeof config !== 'object' || Array.isArray(config)) {
-      return undefined;
-    }
-    return (config as Record<string, unknown>).level;
-  }
-  return undefined;
+  return (config as Record<string, unknown>).level;
 }
 
 function ingestSarif(record: Record<string, unknown>, maxFindings: number): IngestedFindings {
@@ -207,9 +231,17 @@ function ingestSarif(record: Record<string, unknown>, maxFindings: number): Inge
         break;
       }
       const result = entry as Record<string, unknown>;
-      const ruleId = typeof result.ruleId === 'string' ? result.ruleId : 'unknown';
-      const level = result.level ?? defaultRuleLevel(driver, ruleId) ?? 'warning';
-      findings.push(sarifFinding(result, runEngine, level, artifacts, warnings));
+      const rule = referencedRule(driver, result);
+      const ruleRef = asRecord(result.rule);
+      const ruleId = typeof result.ruleId === 'string'
+        ? result.ruleId
+        : typeof rule?.id === 'string'
+          ? rule.id
+          : typeof ruleRef?.id === 'string'
+            ? ruleRef.id
+            : 'unknown';
+      const level = result.level ?? defaultRuleLevel(rule) ?? 'warning';
+      findings.push(sarifFinding(result, runEngine, ruleId, level, artifacts, warnings));
     }
   }
 
@@ -248,11 +280,12 @@ function artifactUri(
 function sarifFinding(
   entry: Record<string, unknown>,
   engine: FindingEngine,
+  resolvedRuleId: string,
   level: unknown,
   artifacts: unknown[],
   warnings: string[],
 ): CodeFinding {
-  const ruleId = clip(typeof entry.ruleId === 'string' ? entry.ruleId : 'unknown');
+  const ruleId = clip(resolvedRuleId);
   const messageRecord = entry.message && typeof entry.message === 'object' && !Array.isArray(entry.message)
     ? entry.message as Record<string, unknown>
     : {};

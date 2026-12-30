@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- SARIF ingest now resolves a result's `ruleIndex` (or `rule.index`) into
+  `tool.driver.rules`, so findings keep their rule id and the rule's default
+  level instead of `unknown` / `warning`.
+
 ## [2.0.0] - 2026-12-29
 
 Breaking release from 1.0.1. `engines.node` is now `>=22`, and the server no longer installs a scanner. Independent open-source MCP server. Not affiliated with Semgrep, Inc.

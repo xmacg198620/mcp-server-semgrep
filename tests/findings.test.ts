@@ -157,4 +157,35 @@ describe('ingestDocument', () => {
     expect(missing.findings[0]?.path).toBe('');
     expect(missing.warnings).toContain('unresolved SARIF artifact index');
   });
+
+  it('resolves a SARIF ruleIndex to the driver rule id and default level', () => {
+    // SARIF 2.1.0 allows a result to reference its rule by index into
+    // tool.driver.rules instead of repeating ruleId.
+    const ingested = ingestDocument(JSON.stringify({
+      version: '2.1.0',
+      runs: [{
+        tool: {
+          driver: {
+            name: 'semgrep',
+            rules: [
+              { id: 'other.rule', defaultConfiguration: { level: 'note' } },
+              { id: 'indexed.rule', defaultConfiguration: { level: 'error' } },
+            ],
+          },
+        },
+        results: [{
+          ruleIndex: 1,
+          message: { text: 'bad' },
+          locations: [{ physicalLocation: { artifactLocation: { uri: 'src/a.ts' }, region: { startLine: 7 } } }],
+        }, {
+          rule: { index: 0 },
+          message: { text: 'meh' },
+          locations: [{ physicalLocation: { artifactLocation: { uri: 'src/b.ts' }, region: { startLine: 3 } } }],
+        }],
+      }],
+    }));
+    expect(ingested.findings[0]).toMatchObject({ ruleId: 'indexed.rule', severity: 'error' });
+    expect(ingested.findings[0]?.fingerprint).toBe('indexed.rule:src/a.ts:7:0');
+    expect(ingested.findings[1]).toMatchObject({ ruleId: 'other.rule', severity: 'note' });
+  });
 });
